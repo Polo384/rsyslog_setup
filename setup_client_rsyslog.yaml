@@ -1,0 +1,58 @@
+---
+- name: Mettre en conformité les serveurs Fedora pour envoyer les logs vers Graylog
+  hosts: fedora_servers
+  become: yes
+
+  vars:
+    # IP ou nom d'hôte de votre serveur Graylog (À MODIFIER)
+    graylog_server_ip: "192.168.X.X"
+
+    # Port Syslog tel que défini dans votre procédure d'installation
+    graylog_syslog_port: "514"
+
+    # Protocole à utiliser : "udp" ou "tcp"
+    graylog_protocol: "udp"
+
+  tasks:
+    - name: Vérifier que le paquet rsyslog est installé
+      ansible.builtin.dnf:
+        name: rsyslog
+        state: present
+
+    - name: S'assurer que le service rsyslog est démarré et activé au démarrage
+      ansible.builtin.systemd:
+        name: rsyslog
+        enabled: yes
+        state: started
+
+    - name: Vérifier la connectivité vers le serveur Graylog
+      ansible.builtin.wait_for:
+        host: "{{ graylog_server_ip }}"
+        port: "{{ graylog_syslog_port }}"
+        timeout: 5
+      ignore_errors: yes
+      register: graylog_connectivity
+
+    - name: Avertir si le serveur Graylog n'est pas joignable
+      ansible.builtin.debug:
+        msg: "ATTENTION : Le serveur Graylog ({{ graylog_server_ip }}:{{ graylog_syslog_port }}) n'est pas joignable. La configuration sera tout de même déployée."
+      when: graylog_connectivity.failed
+
+    - name: Déployer la configuration de transfert vers Graylog
+      ansible.builtin.copy:
+        dest: /etc/rsyslog.d/99-graylog.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          # Fichier géré automatiquement par Ansible
+          # Transfert de tous les logs système vers le serveur Graylog
+
+          *.* action(type="omfwd" target="{{ graylog_server_ip }}" port="{{ graylog_syslog_port }}" protocol="{{ graylog_protocol }}")
+      notify: Redémarrer rsyslog
+
+  handlers:
+    - name: Redémarrer rsyslog
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: restarted
